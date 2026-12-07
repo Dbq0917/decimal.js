@@ -2606,7 +2606,71 @@ function checkRoundingDigits(d, i, rm, repeating) {
 // Convert string of `baseIn` to an array of numbers of `baseOut`.
 // Eg. convertBase('255', 10, 16) returns [15, 15].
 // Eg. convertBase('ff', 16, 10) returns [2, 5, 5].
+//
+// The conversion is exact for strings of arbitrary length. Where a native BigInt
+// implementation is available the whole value is converted in one step by the
+// engine's optimised arbitrary-precision routines and the output digits are then
+// materialised; the digit-at-a-time algorithm below remains as the portable
+// fallback (and for input bases that the fast path does not handle).
 function convertBase(str, baseIn, baseOut) {
+  var value;
+
+  if (typeof BigInt === 'function' && str.length) {
+    try {
+      if (baseIn === 10) {
+        value = BigInt(str);
+      } else if (baseIn === 2) {
+        value = BigInt('0b' + str);
+      } else if (baseIn === 8) {
+        value = BigInt('0o' + str);
+      } else if (baseIn === 16) {
+        value = BigInt('0x' + str);
+      } else {
+        return convertBaseSlow(str, baseIn, baseOut);
+      }
+
+      return baseDigitsFromBigInt(value, baseOut);
+    } catch (e) {
+      // Fall through to the portable implementation.
+    }
+  }
+
+  return convertBaseSlow(str, baseIn, baseOut);
+}
+
+// Materialise a non-negative BigInt as an array of digit values in `baseOut`,
+// most significant digit first, matching the order returned by convertBaseSlow.
+function baseDigitsFromBigInt(value, baseOut) {
+  var i, len, code, str, arr;
+
+  if (!value) return [0];
+
+  // The library stores its digits in words of base 10^LOG_BASE: group the decimal
+  // representation into LOG_BASE-digit words, most significant word first.
+  if (baseOut === BASE) {
+    str = value.toString(10);
+    len = str.length;
+    i = len % LOG_BASE;
+    arr = [];
+    if (i) arr.push(+str.slice(0, i));
+    for (; i < len; i += LOG_BASE) arr.push(+str.slice(i, i + LOG_BASE));
+    return arr;
+  }
+
+  // BigInt.prototype.toString emits ASCII digits for 0-9 and lower-case letters
+  // for a-f, which is exactly the NUMERALS alphabet.
+  str = value.toString(baseOut);
+  arr = new Array(str.length);
+  for (i = 0; i < str.length; i++) {
+    code = str.charCodeAt(i);
+    arr[i] = code < 58 ? code - 48 : code - 87;
+  }
+  return arr;
+}
+
+// Convert string of `baseIn` to an array of numbers of `baseOut`, one input
+// digit at a time. No limit on the length of `str`.
+function convertBaseSlow(str, baseIn, baseOut) {
   var j,
     arr = [0],
     arrL,

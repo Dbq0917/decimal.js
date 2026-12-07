@@ -60,6 +60,7 @@ console.log('\n Testing decimal.js\n');
   'toNearest',
   'toNumber',
   'toOctal',
+  'toBaseFast',
   'toPrecision',
   'toSD',
   'toString',

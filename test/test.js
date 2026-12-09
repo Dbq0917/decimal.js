@@ -52,6 +52,7 @@ console.log('\n Testing decimal.js\n');
   'tanh',
   'times',
   'toBinary',
+  'toCanonical',
   'toDP',
   'toExponential',
   'toFixed',

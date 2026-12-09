@@ -2,6 +2,9 @@
 * Unreleased
 * Fix #285: non-decimal string values with a `p` exponent are now correctly rounded to `precision` significant digits using rounding mode `rounding`, and `maxE` and `minE` are respected. They were previously sometimes parsed inexactly, or rounded to the precision of the wrong Decimal constructor.
 * Document that non-decimal string values are rounded to `precision`, unlike decimal string values.
+* Add `Decimal#toCanonical(dp, rm)` and `Decimal.format(x, dp, rm)`, a single deterministic fixed-point formatting path shared with `toFixed`, so the same value always renders with the same number of decimal places, zero padding, rounding direction and sign regardless of which method produces it.
+* Add the `maxFixedDigits` configuration (default `10000`). When a fixed-point result would be longer than this, `toFixed`, `toCanonical` and `Decimal.format` return compact exponential notation instead of expanding extreme exponents (e.g. `1.2e+1000000`) into multi-megabyte strings.
+* Build zero-padding strings with O(log k) repeated doubling instead of O(k) concatenation, removing the quadratic cost of formatting values with large exponents.
 
 #### 10.6.0
 * 06/07/2025

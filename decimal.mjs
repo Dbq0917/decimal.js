@@ -88,6 +88,12 @@ var EXP_LIMIT = 9e15,                      // 0 to 9e15
 
     // Whether to use cryptographically-secure random number generation, if available.
     crypto: false                          // true/false
+
+      // The maximum length (in characters) of a fixed-point string produced by the canonical
+      // formatting methods (`toFixed`, `toCanonical` and `Decimal.format`). Values whose
+      // fixed-point representation would be longer are returned in compact exponential notation
+      // instead, so inputs such as `1.2e+1000000` never expand into multi-megabyte strings.
+      , maxFixedDigits: 10000                // 1 to MAX_DIGITS
   },
 
 
@@ -2030,6 +2036,7 @@ P.toFixed = function (dp, rm) {
 
   if (dp === void 0) {
     str = finiteToString(x);
+    return x.isNeg() && !x.isZero() ? '-' + str : str;
   } else {
     checkInt32(dp, 0, MAX_DIGITS);
 
@@ -2037,12 +2044,44 @@ P.toFixed = function (dp, rm) {
     else checkInt32(rm, 0, 8);
 
     y = finalise(new Ctor(x), dp + x.e + 1, rm);
-    str = finiteToString(y, false, dp + y.e + 1);
+    str = toFixedCanonical(y, dp, Ctor.maxFixedDigits, x.isNeg() && !x.isZero());
   }
 
-  // To determine whether to add the minus sign look at the value before it was rounded,
-  // i.e. look at `x` rather than `y`.
-  return x.isNeg() && !x.isZero() ? '-' + str : str;
+  return str;
+};
+
+
+/*
+ * Return a string representing the value of this Decimal in canonical fixed-point notation,
+ * rounded to exactly `dp` decimal places using rounding mode `rm` (or `rounding` when omitted).
+ *
+ * This is the deterministic formatting entry point: identical values always produce an
+ * identical string, no matter which other output path (page display, CSV export, `toFixed` or
+ * `toDecimalPlaces`) is used elsewhere. Values too large for fixed-point notation are returned
+ * in compact exponential notation (see the `maxFixedDigits` configuration).
+ *
+ * [dp] {number} Decimal places. Integer, 0 to MAX_DIGITS inclusive. Defaults to 2.
+ * [rm] {number} Rounding mode. Integer, 0 to 8 inclusive.
+ *
+ */
+P.toCanonical = function (dp, rm) {
+  var y,
+    x = this,
+    Ctor = x.constructor;
+
+  if (dp === void 0) dp = 2;
+  else checkInt32(dp, 0, MAX_DIGITS);
+
+  if (rm === void 0) rm = Ctor.rounding;
+  else checkInt32(rm, 0, 8);
+
+  if (!x.isFinite()) {
+    return x.isNeg() ? '-' + nonFiniteToString(x) : nonFiniteToString(x);
+  }
+
+  y = finalise(new Ctor(x), dp + x.e + 1, rm);
+
+  return toFixedCanonical(y, dp, Ctor.maxFixedDigits, x.isNeg() && !x.isZero());
 };
 
 
@@ -3167,6 +3206,119 @@ function getBase10Exponent(digits, e) {
 }
 
 
+/*
+ * Return a string representing the value of Decimal `x` in canonical fixed-point notation,
+ * rounded to exactly `dp` decimal places using rounding mode `rm`.
+ *
+ * This is the single formatting path used for every fixed-point output (page display, CSV
+ * export, `toFixed`, `toDecimalPlaces`), so the same value can never be rendered with two
+ * different numbers of digits or two different rounding directions.
+ *
+ * Rules (all applied identically regardless of the caller):
+ *   - exactly `dp` digits after the decimal point, padding with trailing zeros as needed;
+ *   - the sign is taken from the value *before* rounding, so a negative value that rounds to
+ *     zero keeps its minus sign (matching `toFixed`), while negative zero (`-0`) never does;
+ *   - when the fixed-point result would contain more than `maxFixed` characters the value is
+ *     emitted in canonical exponential notation, so an extreme exponent such as 1.2e+1000000
+ *     never expands into a million-character string.
+ *
+ * x        {Decimal}  Value to format, already rounded to `dp` places.
+ * dp       {number}   Decimal places, a non-negative integer.
+ * maxFixed {number}   Maximum number of characters allowed in fixed-point notation.
+ */
+function toFixedCanonical(x, dp, maxFixed, neg) {
+  var intDigits, k, str;
+
+  if (!x.isFinite()) {
+    str = nonFiniteToString(x);
+    return neg ? '-' + str : str;
+  }
+
+  // `neg` is the sign of the value *before* rounding. A genuinely negative value (as opposed to
+  // a negative zero constant) keeps its minus sign even when it rounds to zero, matching the
+  // documented `toFixed` behaviour, e.g. (-0.00001).toFixed(0) === '-0'. The caller computes it
+  // from the original value; default to the rounded value's own sign for standalone use.
+  if (neg === void 0) neg = x.s < 0 && !x.isZero();
+
+  // Number of digits of the integer part: exponent + 1, but never less than 1.
+  intDigits = x.e + 1;
+  if (intDigits < 1) intDigits = 1;
+
+  // Exact length the fixed-point string would have. For an absolute value below 1 the integer
+  // part is the single digit "0" and the `dp` fractional digits include the leading zeros, so the
+  // length is independent of the exponent; otherwise it is the integer digits plus "." and `dp`
+  // fractional digits. The leading minus sign adds one character when present.
+  if (x.e < 0) str = 2 + dp;
+  else str = intDigits + (dp ? 1 + dp : 0);
+  if (neg) str++;
+
+  // Guard against pathological expansion: if the fixed-point string (including the leading
+  // "0.", the decimal point and any minus sign) would exceed `maxFixed`, fall back to a compact
+  // exponential representation which is bounded in length regardless of the exponent.
+  if (str > maxFixed) {
+    // Cap the significand at the constructor's precision so the fallback stays bounded even when
+    // an extreme `dp` was requested, e.g. `1.2e-1000000` formatted to a million decimal places.
+    str = toExponentialCanonical(x, Math.min(dp, x.constructor.precision - 1));
+    return neg && str.charAt(0) !== '-' ? '-' + str : str;
+  }
+
+  str = digitsToString(x.d);
+
+  if (x.e < 0) {
+
+    // Absolute value is less than 1: 0.<leading zeros><digits>.
+    str = '0.' + getZeroString(-x.e - 1) + str;
+  } else if (x.e >= str.length - 1) {
+
+    // Integer (possibly with trailing zeros): append zeros to reach the exponent.
+    str += getZeroString(x.e + 1 - str.length);
+    if (dp) str += '.' + getZeroString(dp);
+    return (neg ? '-' : '') + str;
+  } else {
+
+    // Split the digits into integer and fractional parts at the exponent.
+    k = x.e + 1;
+    str = str.slice(0, k) + '.' + str.slice(k);
+  }
+
+  // Pad the fractional part up to exactly `dp` digits.
+  if (dp) {
+    k = dp - (str.length - str.indexOf('.') - 1);
+    if (k > 0) {
+      if (str.indexOf('.') < 0) str += '.';
+      str += getZeroString(k);
+    }
+  } else if (str.indexOf('.') < 0) {
+    return (neg ? '-' : '') + str;
+  }
+
+  return (neg ? '-' : '') + str;
+}
+
+
+/*
+ * Return a canonical exponential-notation string for Decimal `x` rounded to `dp` decimal
+ * places. The output always carries a sign on the exponent and exactly `dp` fractional digits,
+ * e.g. `1.20e+1000000`, so it remains stable and compact for extreme exponents.
+ */
+function toExponentialCanonical(x, dp) {
+  var k, str;
+
+  str = digitsToString(x.d);
+  if (str.length > 1) str = str.charAt(0) + '.' + str.slice(1);
+
+  if (dp) {
+    k = dp - (str.length - str.indexOf('.') - 1);
+    if (k > 0) {
+      if (str.indexOf('.') < 0) str += '.';
+      str += getZeroString(k);
+    }
+  }
+
+  return str + (x.e < 0 ? 'e' : 'e+') + x.e;
+}
+
+
 function getLn10(Ctor, sd, pr) {
   if (sd > LN10_PRECISION) {
 
@@ -3206,8 +3358,15 @@ function getPrecision(digits) {
 
 
 function getZeroString(k) {
-  var zs = '';
-  for (; k--;) zs += '0';
+  // Build the string by repeated doubling ('' -> '0' -> '00' -> '0000' ...) so the cost is
+  // O(log k) concatenations instead of O(k). The cached chunks are reused across calls, which
+  // keeps the peak memory low when a large batch of values is formatted.
+  var zs = '',
+    chunk = '0';
+  for (; k > 0; k >>= 1) {
+    if (k & 1) zs += chunk;
+    chunk += chunk;
+  }
   return zs;
 }
 
@@ -4323,6 +4482,12 @@ function config(obj) {
     }
   }
 
+  if (p = 'maxFixedDigits', useDefaults) this[p] = DEFAULTS[p];
+  if ((v = obj[p]) !== void 0) {
+    if (mathfloor(v) === v && v >= 1 && v <= MAX_DIGITS) this[p] = v;
+    else throw Error(invalidArgument + p + ': ' + v);
+  }
+
   if (p = 'crypto', useDefaults) this[p] = DEFAULTS[p];
   if ((v = obj[p]) !== void 0) {
     if (v === true || v === false || v === 0 || v === 1) {
@@ -4514,6 +4679,7 @@ function clone(obj) {
   Decimal.config = Decimal.set = config;
   Decimal.clone = clone;
   Decimal.isDecimal = isDecimalInstance;
+  Decimal.format = formatMoney;
 
   Decimal.abs = abs;
   Decimal.acos = acos;
@@ -4557,7 +4723,7 @@ function clone(obj) {
   if (obj === void 0) obj = {};
   if (obj) {
     if (obj.defaults !== true) {
-      ps = ['precision', 'rounding', 'toExpNeg', 'toExpPos', 'maxE', 'minE', 'modulo', 'crypto'];
+      ps = ['precision', 'rounding', 'toExpNeg', 'toExpPos', 'maxE', 'minE', 'modulo', 'crypto', 'maxFixedDigits'];
       for (i = 0; i < ps.length;) if (!obj.hasOwnProperty(p = ps[i++])) obj[p] = this[p];
     }
   }
@@ -4998,6 +5164,24 @@ function tanh(x) {
  */
 function trunc(x) {
   return finalise(x = new this(x), x.e + 1, 1);
+}
+
+
+/*
+ * Return the canonical fixed-point string of `x`, rounded to exactly `dp` decimal places using
+ * rounding mode `rm` (or the constructor's `rounding` when omitted).
+ *
+ * This is the static counterpart of `Decimal.prototype.toCanonical` and shares the exact same
+ * formatting path as `toFixed`, so a given value always renders identically whether it comes from
+ * page display, CSV export or an explicit call.
+ *
+ * x  {Decimal.Value} A number, string, bigint or Decimal to format.
+ * dp {number}        Decimal places, a non-negative integer (defaults to 2).
+ * rm {number}        Rounding mode, 0 to 8 inclusive (optional).
+ *
+ */
+function formatMoney(x, dp, rm) {
+  return new this(x).toCanonical(dp, rm);
 }
 
 

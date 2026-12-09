@@ -70,6 +70,7 @@ interface DecimalConfig {
   maxE?: number;
   crypto?: boolean;
   modulo?: DecimalModulo;
+  maxFixedDigits?: number;
   defaults?: boolean;
 }
 
@@ -217,6 +218,9 @@ export declare class Decimal {
   toFixed(decimalPlaces?: number): string;
   toFixed(decimalPlaces: number, rounding: DecimalRounding): string;
 
+  toCanonical(decimalPlaces?: number): string;
+  toCanonical(decimalPlaces: number, rounding: DecimalRounding): string;
+
   toFraction(max_denominator?: DecimalValue): [numerator: Decimal, denominator: Decimal];
 
   toHexadecimal(significantDigits?: number): string;
@@ -270,6 +274,7 @@ export declare class Decimal {
   static div(x: DecimalValue, y: DecimalValue): Decimal;
   static exp(n: DecimalValue): Decimal;
   static floor(n: DecimalValue): Decimal;
+  static format(n: DecimalValue, decimalPlaces?: number, rounding?: DecimalRounding): string;
   static hypot(...n: DecimalValue[]): Decimal;
   static isDecimal(object: any): object is Decimal;
   static ln(n: DecimalValue): Decimal;

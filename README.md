@@ -155,6 +155,38 @@ x.toString()                             // '1e-7'
 x.toFixed()                              // '0.0000001'
 ```
 
+For money and other values that must render identically everywhere, use the canonical
+fixed-point formatter. `toCanonical` (instance) and `Decimal.format` (static) share the exact
+same code path as `toFixed`, so a given value always produces the same string no matter whether it
+is shown on a page, written to a CSV export or produced by an explicit call. The value is always
+rounded to exactly `dp` decimal places (default `2`), padding with trailing zeros, using a single
+rounding mode and one sign rule.
+
+```js
+Decimal.config({ rounding: Decimal.ROUND_HALF_UP })
+
+x = new Decimal('1.005')
+x.toCanonical(2)                         // '1.01'
+x.toFixed(2)                             // '1.01'
+Decimal.format('1.005', 2)               // '1.01'
+
+new Decimal('100').toCanonical(2)         // '100.00'  (zero padded)
+new Decimal('-2.5').toCanonical(0)       // '-3'      (half up, sign preserved)
+new Decimal('-0.00001').toCanonical(0)   // '-0'      (negative value rounded to zero)
+new Decimal('-0').toCanonical(2)         // '0.00'    (negative zero has no sign)
+```
+
+To avoid expanding extreme exponents such as `1.2e+1000000` into a million-character string, the
+formatter switches to compact exponential notation when the fixed-point result would exceed
+`maxFixedDigits` characters (configurable, default `10000`). The output stays small and bounded,
+which keeps large exports fast and their memory footprint low.
+
+```js
+new Decimal('1.2e+1000000').toCanonical(2)   // '1.20e+1000000'
+Decimal.config({ maxFixedDigits: 100 })
+new Decimal('1.2e+200').toCanonical(2)        // '1.20e+200'
+```
+
 And there are `isNaN` and `isFinite` methods, as `NaN` and `Infinity` are valid `Decimal` values.
 
 ```js

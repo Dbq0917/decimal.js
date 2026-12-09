@@ -48,6 +48,7 @@ export namespace Decimal {
     maxE?: number;
     crypto?: boolean;
     modulo?: Modulo;
+    maxFixedDigits?: number;
     defaults?: boolean;
   }
 }
@@ -196,6 +197,9 @@ export declare class Decimal {
   toFixed(decimalPlaces?: number): string;
   toFixed(decimalPlaces: number, rounding: Decimal.Rounding): string;
 
+  toCanonical(decimalPlaces?: number): string;
+  toCanonical(decimalPlaces: number, rounding: Decimal.Rounding): string;
+
   toFraction(max_denominator?: Decimal.Value): [numerator: Decimal, denominator: Decimal];
 
   toHexadecimal(significantDigits?: number): string;
@@ -249,6 +253,7 @@ export declare class Decimal {
   static div(x: Decimal.Value, y: Decimal.Value): Decimal;
   static exp(n: Decimal.Value): Decimal;
   static floor(n: Decimal.Value): Decimal;
+  static format(n: Decimal.Value, decimalPlaces?: number, rounding?: Decimal.Rounding): string;
   static hypot(...n: Decimal.Value[]): Decimal;
   static isDecimal(object: any): object is Decimal;
   static ln(n: Decimal.Value): Decimal;
